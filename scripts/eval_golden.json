@@ -1,0 +1,26 @@
+{
+  "description": "Golden set for the demo tenant (demo_data/). evidence = substrings that must appear in the retrieved chunks; all must be present for a multi-hop hit.",
+  "questions": [
+    {"q": "How long is raw telemetry kept?", "type": "single", "evidence": ["kept for 25 months"]},
+    {"q": "What was Helioscope's revenue in fiscal year 2025?", "type": "single", "evidence": ["EUR 9.6 million"]},
+    {"q": "Who leads the Forecasting team?", "type": "single", "evidence": ["led by Dr. Sofia Marchetti"]},
+    {"q": "What caused the Tidewater Scheduler solver timeout?", "type": "single", "evidence": ["negative prices"]},
+    {"q": "What is the on-call allowance?", "type": "single", "evidence": ["EUR 450 per week"]},
+    {"q": "When are production deployments frozen?", "type": "single", "evidence": ["20 December to 3 January"]},
+    {"q": "Which investor led the Series A round?", "type": "single", "evidence": ["led by Kestrel Capital"]},
+    {"q": "What will Project Lantern let operators do?", "type": "single", "evidence": ["acknowledge, snooze and escalate"]},
+    {"q": "Who was incident commander for the outage that cost NordGrid EUR 23,000?", "type": "single", "evidence": ["Incident commander: Priya Raman"]},
+    {"q": "Who does the leader of the team that built Tidewater Scheduler report to?", "type": "multi-hop",
+     "evidence": ["Optimisation team built the Tidewater Scheduler", "team leads report to the CTO"]},
+    {"q": "Which team owns the service whose failure caused INC-2041, and who leads that team?", "type": "multi-hop",
+     "evidence": ["disk-full condition on a Riverbed broker", "led by Rui Carvalho"]},
+    {"q": "Which project does Project Halcyon depend on, and which team runs that project?", "type": "multi-hop",
+     "evidence": ["Halcyon depends on Project Kestrel", "Kestrel is run by the Data Platform team"]},
+    {"q": "Who leads the team running the hydrogen electrolyser pilot?", "type": "multi-hop",
+     "evidence": ["Saltmarsh is run by the Optimisation team", "led by Kenji Watanabe"]}
+  ],
+  "out_of_scope": [
+    "What is Helioscope's current stock price?",
+    "Who is the CEO of NordGrid Distribution?"
+  ]
+}

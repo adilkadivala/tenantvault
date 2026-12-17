@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Helioscope incident reports</title>
+<style>body{font-family:sans-serif}</style></head>
+<body>
+<nav>Home | Incidents | Runbooks</nav>
+<h1>Incident Reports</h1>
+<p>Post-incident reviews are blameless. Each report names the affected service, the owning team,
+the incident commander and the follow-up actions.</p>
+
+<h2>INC-2041: Stale forecasts in Gridlens</h2>
+<p>On 2025-09-14 between 06:10 and 09:45 CEST, Gridlens showed forecasts that were up to three
+hours old for NordGrid Distribution. The root cause was a disk-full condition on a Riverbed broker,
+which stopped the telemetry pipeline. Lumen Forecast kept serving its last successful run, and
+Gridlens did not flag the forecasts as stale.</p>
+<p>Incident commander: Priya Raman (SRE). Severity: SEV-2. Customer impact: NordGrid operators
+dispatched two batteries using outdated forecasts, losing an estimated EUR 23,000 in arbitrage.</p>
+<p>Follow-up actions:</p>
+<ul>
+<li>Add a staleness banner to Gridlens when forecast age exceeds 30 minutes (Frontend team).</li>
+<li>Add disk-usage alerts to Riverbed brokers (Data Platform team).</li>
+<li>Accelerate Project Kestrel to remove self-managed brokers.</li>
+</ul>
+
+<h2>INC-2077: Tidewater Scheduler solver timeout</h2>
+<p>On 2025-11-03 the Tidewater Scheduler mixed-integer solver timed out for 47 consecutive
+15-minute planning windows for Baltic Wind Partners. Batteries fell back to a fixed
+charge/discharge timetable. The root cause was a new tariff file with negative prices that made
+the optimisation model unbounded.</p>
+<p>Incident commander: Jonas Becker (SRE). Severity: SEV-3. Customer impact: minor; the fallback
+timetable recovered 80% of the expected value.</p>
+<p>Follow-up actions: validate tariff files before loading (Optimisation team) and add a
+solver-time budget alarm (SRE).</p>
+
+<h2>INC-2103: Weather-ingest provider outage</h2>
+<p>On 2026-01-22 one of the three numerical weather prediction providers returned empty files for
+six hours. The weather-ingest service accepted the empty files, which degraded Lumen Forecast
+accuracy by 18% for wind farms in the Baltic region.</p>
+<p>Incident commander: Priya Raman (SRE). Severity: SEV-3.</p>
+<p>Follow-up: reject empty or truncated weather files and fall back to the remaining two providers
+(Forecasting team).</p>
+<footer>Internal — Helioscope Energy</footer>
+</body>
+</html>

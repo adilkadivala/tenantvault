@@ -1,0 +1,25 @@
+# Local Postgres + pgvector. `docker compose up -d db` for dev/tests; `docker compose up` for the full stack.
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: rag
+    ports: ["5446:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d rag"]
+      interval: 2s
+      retries: 30
+  app:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/rag
+    ports: ["8000:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+    profiles: [full]
+volumes:
+  pgdata:

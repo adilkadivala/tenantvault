@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-tenant RAG · hybrid search + GraphRAG-lite</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"></span>
+    <div>
+      <h1>Multi-tenant RAG</h1>
+      <p class="sub">BM25 + vector with RRF · cross-encoder rerank · GraphRAG-lite · Claude Sonnet 5.5 citations</p>
+    </div>
+  </div>
+  <a class="link" href="/docs" target="_blank" rel="noopener">API docs</a>
+</header>
+
+<main class="layout">
+  <aside class="panel side">
+    <section>
+      <h2>Workspace</h2>
+      <div id="tenantInfo" class="tenant muted">Not connected</div>
+      <div class="row">
+        <button id="useDemo" class="btn">Use demo tenant</button>
+        <button id="newTenant" class="btn ghost">Create my tenant</button>
+      </div>
+      <details class="paste">
+        <summary>Paste an API key</summary>
+        <div class="row">
+          <input id="keyInput" type="password" placeholder="rk_…" autocomplete="off">
+          <button id="useKey" class="btn ghost">Connect</button>
+        </div>
+      </details>
+      <p id="keyReveal" class="reveal" hidden></p>
+    </section>
+
+    <section>
+      <h2>Documents</h2>
+      <form id="uploadForm" class="upload">
+        <input id="fileInput" type="file" accept=".pdf,.md,.markdown,.html,.htm,.txt">
+        <div class="row">
+          <label class="select">Chunking
+            <select id="chunking"><option value="recursive">recursive</option><option value="semantic">semantic</option></select>
+          </label>
+          <button class="btn" id="uploadBtn" type="submit">Upload</button>
+        </div>
+        <p class="hint" id="uploadHint">PDF, Markdown, HTML or text.</p>
+      </form>
+      <ul id="docList" class="docs"></ul>
+    </section>
+  </aside>
+
+  <section class="panel chat">
+    <div id="messages" class="messages">
+      <div class="empty" id="empty">
+        <h2>Ask the documents</h2>
+        <p>Connect to the demo tenant (a fictional grid-software company) and try:</p>
+        <ul class="examples">
+          <li><button class="chip">Who does the leader of the team that built Tidewater Scheduler report to?</button></li>
+          <li><button class="chip">Which team owns the service whose failure caused INC-2041, and who leads it?</button></li>
+          <li><button class="chip">How long is raw telemetry kept?</button></li>
+          <li><button class="chip">What is Helioscope's stock price?</button></li>
+        </ul>
+      </div>
+    </div>
+    <form id="askForm" class="ask">
+      <textarea id="question" rows="2" placeholder="Ask a question about this workspace's documents…" maxlength="1000"></textarea>
+      <div class="ask-bar">
+        <label class="select">Route
+          <select id="mode">
+            <option value="auto">auto (LangGraph router)</option>
+            <option value="vector">hybrid text only</option>
+            <option value="graph">graph only</option>
+            <option value="both">both</option>
+          </select>
+        </label>
+        <label class="select">Rerank
+          <select id="reranker">
+            <option value="">default (cross-encoder)</option>
+            <option value="claude">Claude Haiku 5.5</option>
+            <option value="none">none</option>
+          </select>
+        </label>
+        <button class="btn primary" id="askBtn" type="submit">Ask</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="panel sources">
+    <h2>Sources</h2>
+    <p class="muted small" id="sourcesHint">Retrieved chunks appear here. Click a citation to jump to it.</p>
+    <ol id="sourceList" class="source-list"></ol>
+  </aside>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
