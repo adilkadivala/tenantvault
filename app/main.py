@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI):
     await db.close_pool()
 
 
-app = FastAPI(title="Multi-tenant RAG", version=VERSION, lifespan=lifespan)
+app = FastAPI(title="TenantVault - multi-tenant RAG", version=VERSION, lifespan=lifespan)
 
 
 # ---------------------------------------------------------------------------------- tenants

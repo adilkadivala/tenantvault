@@ -1,4 +1,4 @@
-# Multi-tenant RAG service: hybrid search + GraphRAG-lite
+# TenantVault: multi-tenant RAG with hybrid search + GraphRAG-lite
 
 A multi-tenant retrieval-augmented generation service. Each tenant uploads PDF, Markdown or HTML
 documents into an isolated workspace and asks questions. Answers stream back with inline
