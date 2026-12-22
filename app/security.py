@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from fastapi import Header, HTTPException, Request
 
+from app.config import get_settings
 from app.db import system_conn
 
 
@@ -71,9 +72,15 @@ async def current_tenant(request: Request, authorization: str | None = Header(de
 
 
 def client_ip(request: Request) -> str:
-    # Fly.io / most proxies put the real client first in these headers.
-    for h in ("fly-client-ip", "x-forwarded-for"):
-        v = request.headers.get(h)
+    """The caller's IP, for per-IP rate limits.
+
+    Client-supplied headers like X-Forwarded-For are trivially spoofable, so a header is only
+    trusted when CLIENT_IP_HEADER names one that the edge proxy always overwrites (on Fly.io:
+    `fly-client-ip`). Otherwise the TCP peer address is used.
+    """
+    header = get_settings().client_ip_header
+    if header:
+        v = request.headers.get(header)
         if v:
             return v.split(",")[0].strip()
     return request.client.host if request.client else "unknown"

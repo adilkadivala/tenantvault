@@ -106,7 +106,12 @@ async def process_document(tenant_id: uuid.UUID, doc_id: uuid.UUID) -> None:
             graph_note = f"graph extraction stopped early: {why}"
             break
         batch = list(range(start, min(start + EXTRACT_BATCH, limit)))
-        ex = await get_llm().extract_graph(tenant_id, [chunks[i].content for i in batch])
+        try:
+            ex = await get_llm().extract_graph(tenant_id, [chunks[i].content for i in batch])
+        except Exception as e:  # noqa: BLE001 - LLM failure must not fail an already-indexed document
+            log.warning("graph extraction failed for document %s: %s", doc_id, e)
+            graph_note = f"graph extraction stopped early ({type(e).__name__}); text search still works"
+            break
         e, r = await store_graph(tenant_id, ex, [chunk_ids[i] for i in batch])
         n_ent, n_rel = n_ent + e, n_rel + r
     if limit < len(chunks) and not graph_note:

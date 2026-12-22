@@ -26,6 +26,10 @@ log = logging.getLogger(__name__)
 REFUSAL_TEXT = "I can't answer that from the documents in this workspace."
 
 
+class LLMUnavailable(Exception):
+    """Claude could not be reached (API error, network, rate limit or missing credentials)."""
+
+
 @dataclass
 class Analysis:
     route: str = "both"  # vector | graph | both
@@ -208,13 +212,20 @@ class ClaudeLLM:
             else anthropic.AsyncAnthropic()
 
     async def _json(self, tenant_id, system: str, user: str, schema: dict, max_tokens: int = 4000) -> dict | None:
-        resp = await self.client.messages.create(
-            model=self.s.fast_model,
-            max_tokens=max_tokens,
-            system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": user}],
-            output_config={"format": {"type": "json_schema", "schema": schema}, "effort": "low"},
-        )
+        try:
+            resp = await self.client.messages.create(
+                model=self.s.fast_model,
+                max_tokens=max_tokens,
+                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                messages=[{"role": "user", "content": user}],
+                output_config={"format": {"type": "json_schema", "schema": schema}, "effort": "low"},
+            )
+        except anthropic.AnthropicError as e:  # API status errors, timeouts, connection errors
+            raise LLMUnavailable(f"{type(e).__name__}: {e}") from e
+        except TypeError as e:  # the SDK raises TypeError when no credentials are configured
+            if "authentication" not in str(e):
+                raise
+            raise LLMUnavailable("no Anthropic credentials configured") from e
         await record_usage(tenant_id, self.s.fast_model, resp.usage)
         if resp.stop_reason in ("refusal", "max_tokens"):
             log.warning("haiku stop_reason=%s", resp.stop_reason)
@@ -226,7 +237,11 @@ class ClaudeLLM:
             return None
 
     async def analyze(self, tenant_id, question: str) -> Analysis:
-        data = await self._json(tenant_id, ANALYZE_SYSTEM, f"Question: {question}", ANALYZE_SCHEMA, 1500)
+        try:
+            data = await self._json(tenant_id, ANALYZE_SYSTEM, f"Question: {question}", ANALYZE_SCHEMA, 1500)
+        except LLMUnavailable as e:
+            log.warning("query analysis unavailable, defaulting to route=both: %s", e)
+            data = None
         if not data:
             return Analysis(route="both", reason="analysis unavailable; searching everything")
         return Analysis(route=data["route"], reason=data["reason"],
@@ -242,7 +257,12 @@ class ClaudeLLM:
 
     async def rerank(self, tenant_id, question: str, passages: list[str]) -> list[float]:
         body = f"Question: {question}\n\n" + "\n\n".join(f"[{i}] {p[:1200]}" for i, p in enumerate(passages))
-        data = await self._json(tenant_id, RERANK_SYSTEM, body, RERANK_SCHEMA, 1500)
+        try:
+            data = await self._json(tenant_id, RERANK_SYSTEM, body, RERANK_SCHEMA, 1500)
+        except LLMUnavailable as e:
+            # Equal scores + a stable sort keep the RRF order, so retrieval still works unreranked.
+            log.warning("Claude rerank unavailable, keeping RRF order: %s", e)
+            data = None
         scores = [0.0] * len(passages)
         for item in (data or {}).get("scores", []):
             if 0 <= item["index"] < len(passages):

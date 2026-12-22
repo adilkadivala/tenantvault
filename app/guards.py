@@ -85,12 +85,24 @@ async def spend_today(tenant_id: uuid.UUID | str | None = None) -> tuple[float, 
     return float(row["total"]), float(row["mine"])
 
 
+async def _is_demo(tenant_id: uuid.UUID | str) -> bool:
+    async with system_conn() as conn:
+        row = await (await conn.execute("SELECT is_demo FROM tenants WHERE id = %s", (str(tenant_id),))).fetchone()
+    return bool(row and row["is_demo"])
+
+
+def tenant_cap(is_demo: bool) -> float:
+    """The shared demo tenant serves every visitor, so it gets its own, larger daily budget."""
+    s = get_settings()
+    return s.demo_tenant_daily_spend_cap_usd if is_demo else s.tenant_daily_spend_cap_usd
+
+
 async def spend_allowed(tenant_id: uuid.UUID | str) -> tuple[bool, str]:
     s = get_settings()
     total, mine = await spend_today(tenant_id)
     if total >= s.daily_spend_cap_usd:
         return False, "the demo's global daily LLM budget is used up; try again tomorrow (UTC)"
-    if mine >= s.tenant_daily_spend_cap_usd:
+    if mine >= tenant_cap(await _is_demo(tenant_id)):
         return False, "this tenant's daily LLM budget is used up; try again tomorrow (UTC)"
     return True, ""
 

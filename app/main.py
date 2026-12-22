@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import db
+from app.bodylimit import BodySizeLimitMiddleware
 from app.config import get_settings
 from app.guards import limiter, require_spend, spend_today
 from app.ingest import worker
@@ -85,6 +86,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="TenantVault - multi-tenant RAG", version=VERSION, lifespan=lifespan)
+app.add_middleware(BodySizeLimitMiddleware, upload_limit=lambda: int(get_settings().max_upload_mb * 1024 * 1024))
 
 
 # ---------------------------------------------------------------------------------- tenants

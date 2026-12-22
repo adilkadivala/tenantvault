@@ -55,10 +55,14 @@ class Settings(BaseSettings):
     demo_query_rate_per_min: int = 30  # shared across all visitors using the demo key
     daily_spend_cap_usd: float = 3.0  # global, across all tenants
     tenant_daily_spend_cap_usd: float = 0.5
+    demo_tenant_daily_spend_cap_usd: float = 2.0  # shared by all visitors of the public demo key
 
     demo_api_key: str | None = "demo-public-read-only-key"
     seed_demo: bool = True
     public_url: str | None = None
+    # Header set (and overwritten) by the edge proxy that carries the real client IP, e.g.
+    # "fly-client-ip" on Fly.io. Unset = use the TCP peer; never trust X-Forwarded-For blindly.
+    client_ip_header: str | None = None
 
 
 @lru_cache

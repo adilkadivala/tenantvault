@@ -146,7 +146,7 @@ docker compose up -d db
 uv run pytest
 ```
 
-The 27 tests use a throwaway `rag_test` database, a deterministic fake LLM and hash embeddings,
+The 36 tests use a throwaway `rag_test` database, a deterministic fake LLM and hash embeddings,
 so they need no network and no API key. `tests/test_isolation.py` is the cross-tenant leak suite:
 
 - tenant B's query never returns tenant A's chunks;
@@ -190,18 +190,20 @@ corpus is small (about 20 chunks), so treat these numbers as a smoke test, not a
 
 | Guard | Default | Where |
 |---|---|---|
-| Upload size | 5 MB, streamed and cut off at the limit | `POST /documents` |
+| Upload size | 5 MB. ASGI middleware rejects a larger `Content-Length` before reading the body and cuts off chunked bodies at the limit, so oversized uploads never reach the multipart parser or the disk. JSON bodies are capped at 64 KB. | all `POST` routes |
 | PDF pages | 60 | parser |
 | Documents per tenant | 20 | `POST /documents` |
-| Tenants | 500 total; signup 3/hour per IP | `POST /tenants` |
+| Tenants | 500 total; signup 3/hour per IP. The IP is the TCP peer, or the header named in `CLIENT_IP_HEADER` (`fly-client-ip` on Fly.io). `X-Forwarded-For` is never trusted, because clients can forge it. | `POST /tenants` |
 | Query rate | 10/min per tenant; 30/min shared by all users of the demo key | `POST /query` |
 | Upload rate | 10/hour per tenant | `POST /documents` |
-| Spend cap | $3/day global, $0.50/day per tenant, from real `usage` token counts priced per model | before each query and each graph-extraction batch |
+| Spend cap | $3/day global; $0.50/day per tenant; $2/day for the shared demo tenant, which serves every visitor. Costs come from real `usage` token counts priced per model. | before each query and each graph-extraction batch |
 | Demo tenant | Read-only shared tenant with a public key | seeded at startup |
 | Graph extraction | First 60 chunks per document | ingestion |
 
 When the cap is reached, queries return 429. Ingestion still finishes: the document stays
 searchable by BM25 and vectors, and the status `error` field says the graph build stopped early.
+The same applies when Claude is unreachable during graph extraction (an API error, a rate limit
+or a missing key). Ingestion never fails because of an LLM call.
 
 ## Design decisions & interview talking points
 
@@ -303,8 +305,9 @@ per-tenant setting, and the column dimension is fixed in the migration.
   "who / what connects to what" questions, which is where vector-only RAG fails.
 - **Router.** The LangGraph conditional edge sends a question to `hybrid`, `graph` or both. Both
   branches run in parallel in the same step and join at `fuse_rerank`. If the router picks
-  `graph` but finds no entities, the route is widened to `both`. If the analysis call fails, the
-  route defaults to `both` with no rewrites.
+  `graph` but finds no entities, the route is widened to `both`. If the analysis call fails (API
+  error, timeout, missing key), the route defaults to `both` with no rewrites. A failed Claude
+  rerank keeps the RRF order.
 
 ### Generation
 
