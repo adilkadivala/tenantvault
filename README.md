@@ -6,7 +6,7 @@ citations to the source chunks. Retrieval combines Okapi BM25 and dense vectors 
 reciprocal rank fusion, reranks with a cross-encoder, and can walk a knowledge graph that Claude
 extracts at ingestion. A LangGraph router picks vector, graph or both for each question.
 
-**Live demo:** _not deployed yet (see [Deploy](#deploy))_
+**Live demo:** _not deployed yet_
 
 Stack: Python 3.12, FastAPI, LangGraph, LangChain text splitters, Anthropic SDK
 (`claude-sonnet-5-5` for answers, `claude-haiku-5-5` for routing, rewriting and graph extraction),
@@ -139,27 +139,6 @@ restricted `rag_app` database role. It also seeds the read-only demo tenant from
 
 Full stack in Docker: `docker compose --profile full up --build`.
 
-### Tests
-
-```bash
-docker compose up -d db
-uv run pytest
-```
-
-The 36 tests use a throwaway `rag_test` database, a deterministic fake LLM and hash embeddings,
-so they need no network and no API key. `tests/test_isolation.py` is the cross-tenant leak suite:
-
-- tenant B's query never returns tenant A's chunks;
-- BM25, vector and graph retrievers are scoped, and the same calls *do* find the data for tenant
-  A, so the test is not vacuous;
-- `GET`/`DELETE` on another tenant's document returns 404, the same as a missing document;
-- raw SQL with no tenant set returns zero rows from every tenant table (fail closed);
-- an `UPDATE` across tenants touches 0 rows, and an `INSERT` stamped with another tenant's id
-  violates the `WITH CHECK` policy;
-- the tenant setting does not leak to the next user of a pooled connection;
-- the app's DB role is neither superuser nor `BYPASSRLS`. The app also checks this at startup and
-  refuses to serve if it fails.
-
 ### Offline eval
 
 ```bash
@@ -204,148 +183,6 @@ When the cap is reached, queries return 429. Ingestion still finishes: the docum
 searchable by BM25 and vectors, and the status `error` field says the graph build stopped early.
 The same applies when Claude is unreachable during graph extraction (an API error, a rate limit
 or a missing key). Ingestion never fails because of an LLM call.
-
-## Design decisions & interview talking points
-
-Many of these follow *Cracking RAG and GraphRAG System Design Interviews*, *Multi-Tenant RAG with
-System Architecture* and *Embedding Engineering* (in `../../learn/`).
-
-### Tenant isolation: pool model with Postgres RLS
-
-- **Silo, bridge or pool?** Separate databases per tenant (silo) give the strongest isolation but
-  cost one database per tenant. Schema-per-tenant (bridge) makes migrations N times harder. This
-  service uses the **pool** model: shared tables with `tenant_id` and RLS. That fits many small
-  tenants. A regulated tenant could move to a silo later without changing the code, because the
-  code never filters by tenant itself.
-- **One enforcement point.** `tenant_conn()` is the only way to reach tenant data. The policies
-  use `NULLIF(current_setting('app.tenant_id', true), '')::uuid`, so a missing setting gives
-  NULL and matches nothing: the system fails closed. `set_config(…, true)` is transaction-local,
-  so a pooled connection cannot carry tenant A's setting into tenant B's request.
-- **`FORCE ROW LEVEL SECURITY` and a non-superuser role.** Superusers and table owners bypass RLS
-  by default. The app connects as `rag_app` (NOSUPERUSER, NOBYPASSRLS), and startup asserts
-  this. Migrations run as a separate owner role.
-- **"What if a policy is accidentally `USING (true)`?"** The leak suite runs the same queries for
-  both tenants and checks for a cross-tenant leak, so that regression fails CI. Remediation:
-  revert the policy, check the audit logs for affected requests, rotate keys, and notify the
-  affected tenants.
-- **The vector-filter trap.** If you take the global top-K neighbours and then filter by tenant
-  (post-filtering), a tenant that owns 0.5% of the corpus gets close to zero results. Pre-filtering
-  an HNSW graph breaks the graph walk. This service uses pgvector 0.8's
-  `hnsw.iterative_scan = relaxed_order`: the scan continues until enough rows pass the RLS
-  filter, then re-sorts. At larger scale the next step is partial indexes or partitions per large
-  tenant.
-- **Per-tenant statistics.** BM25 IDF and average document length are computed under RLS, so
-  each tenant gets its own statistics. One tenant's corpus never changes another tenant's
-  ranking, and the statistics reveal nothing about other tenants' term distributions.
-- **API keys.** The keys are 256-bit random tokens, so plain SHA-256 is enough: a slow KDF only
-  matters for low-entropy passwords. Only the hash and an 8-character prefix are stored. An
-  unknown key and a key for another tenant's document both give the same 401 or 404, so the API
-  reveals nothing about other tenants.
-
-### Ingestion
-
-- **Background jobs in Postgres** (`jobs` table, `FOR UPDATE SKIP LOCKED`) instead of
-  Celery/Redis. One less moving part, jobs survive restarts, and the same claim query works with
-  several workers. Jobs stuck in `running` for more than 10 minutes are claimed again. Parse
-  errors fail permanently; other errors retry up to 3 times. The worker itself runs under
-  `tenant_conn`, so background code gets no isolation exemption.
-- **Chunking.** The *recursive* strategy uses LangChain's markdown-aware splitter (700 characters,
-  100 overlap) and tracks section and page offsets for citations. The *semantic* strategy embeds
-  each sentence and cuts where the distance between neighbouring sentences is in the top 15%,
-  with minimum and maximum sizes. Semantic chunks follow topic boundaries in prose. Recursive
-  chunks are more predictable for tables and lists.
-- **Contextual chunk headers.** The embedding input is `filename > section` + text. The LLM sees
-  the raw text. This helps chunks like "it was replaced in March" match the right entity.
-- **Idempotency.** Each upload gets a SHA-256 content hash, unique per tenant. A retry deletes
-  the document's chunks before rebuilding them.
-
-### Embeddings: fastembed (local ONNX) over Voyage AI
-
-Claude has no embedding endpoint, so the choice was between Voyage AI (Anthropic's recommended
-partner) and a local model. This service uses **`BAAI/bge-small-en-v1.5` (384 dimensions) via
-fastembed** because:
-
-- there is no second vendor key and no per-token embedding cost on a public demo;
-- tenant text never leaves the process for embedding (a common enterprise requirement);
-- ONNX Runtime needs no torch, so the image stays small, and the models are built into the image;
-- query and passage embedding use the model's asymmetric prefixes (`query_embed` / `passage_embed`).
-
-The trade-off: `voyage-3` scores higher on hard domain retrieval, and local embedding makes
-ingestion CPU-bound. **Changing the embedding model means re-embedding every tenant,** because
-vectors from different models do not share a space. So the model is a deployment setting, not a
-per-tenant setting, and the column dimension is fixed in the migration.
-
-### Retrieval
-
-- **Real BM25 inside Postgres.** `ts_rank` has no IDF and no length normalisation, so it is not
-  BM25. `BM25_SQL` in `app/retrieval.py` computes Okapi BM25 (k1 = 1.2, b = 0.75). It takes term
-  frequency from tsvector positions, document frequency from GIN-indexed `@@` matches, and the
-  average chunk length from a stored `doc_len`. Everything stays in one database under RLS.
-- **RRF instead of score blending.** BM25 scores and cosine similarities are on different
-  scales. RRF uses only ranks, so no calibration is needed, and k = 60 limits how much one
-  retriever's top rank can dominate. The same fusion merges the lists from multiple queries.
-- **Multi-query.** Haiku writes up to 3 rewrites (expands acronyms, splits multi-part questions).
-  Each rewrite runs through both retrievers, and RRF rewards chunks that several of them find.
-- **Reranker.** The default cross-encoder (ms-marco-MiniLM-L-6) runs locally in about 50 ms for
-  20 candidates and costs nothing. `reranker=claude` sends the same candidates to Haiku with
-  structured output, as a quality comparison.
-- **Graph slots bypass the reranker.** See the eval: in a multi-hop chain the bridge passage
-  rarely resembles the question, so the reranker would drop it.
-
-### GraphRAG-lite
-
-- At ingestion, Haiku 5.5 extracts entities and directed relations with structured output
-  (JSON schema), in batches of 6 chunks. Each relation stores the `chunk_id` it came from, so
-  every graph fact can be cited. Entities are de-duplicated per tenant by normalised name.
-- At query time the graph route matches the question's entities with pg_trgm similarity, walks 2
-  hops with a recursive CTE, and ranks the evidence chunks by `Σ 1/(1 + hop)`.
-- **What this leaves out of full GraphRAG** (Microsoft style): community detection and community
-  summaries for global ("what are the main themes") questions, and embedding-based entity
-  resolution. Both would be the next steps. Local, entity-centred search covers the multi-hop
-  "who / what connects to what" questions, which is where vector-only RAG fails.
-- **Router.** The LangGraph conditional edge sends a question to `hybrid`, `graph` or both. Both
-  branches run in parallel in the same step and join at `fuse_rerank`. If the router picks
-  `graph` but finds no entities, the route is widened to `both`. If the analysis call fails (API
-  error, timeout, missing key), the route defaults to `both` with no rewrites. A failed Claude
-  rerank keeps the RRF order.
-
-### Generation
-
-- **Grounding contract.** Only the numbered context may be used. Every factual sentence ends in
-  `[n]`. Graph facts carry the source number of their chunk, so a chain of reasoning cites each
-  step. Insufficient context gives one fixed refusal sentence, which the API detects and flags
-  (`done.refused`). With no context at all, the API refuses without calling the model.
-- **Prompt injection.** Retrieved text is treated as untrusted data. The system prompt says that
-  instructions inside the context must not be followed.
-- **Prompt caching.** The system prompt is about 730 tokens (above the 512-token cache minimum), byte-stable, contains no tenant data
-  and has an explicit `cache_control` breakpoint. Every query from every tenant reuses that
-  prefix, at 0.05× input price on Sonnet 5.5. The volatile context and question come after the
-  breakpoint. The Haiku extraction prompt is cached the same way, which matters when one document
-  needs 10 extraction calls in a row.
-- **Model choice.** Sonnet 5.5 at `effort=low` handles the answers: grounded short answers gain
-  little from deep thinking, and low effort cuts time to first token. Haiku 5.5 handles the
-  high-volume structured calls (about 20× cheaper). Sonnet requests opt into server-side refusal
-  fallbacks (`fallbacks: "default"`), so a false-positive safety decline is retried on a
-  fallback model instead of failing the request.
-- **Cost attribution.** Each call's `usage` (input, output, cache read and cache write tokens)
-  is priced per model and added to `usage_daily` per tenant. This feeds the spend cap and could
-  feed showback or chargeback reports.
-
-### What changes at scale
-
-- Move the rate limiter to Redis (a sliding window in a Lua script) so limits are global across
-  replicas.
-- Run ingestion workers as a separate process group. The claim query already supports this.
-- Use per-tenant HNSW partial indexes or partitions for very large tenants, and move noisy
-  tenants to their own pool or database (the bridge or silo model).
-- Batch graph extraction through the Message Batches API at 50% cost, because ingestion is not
-  latency-sensitive.
-- Add global GraphRAG (community summaries), an answer cache keyed on (tenant, normalised
-  question, corpus version), and online evals that sample production queries.
-
-## Deploy
-
-_Pending host choice._
 
 ## Project layout
 
